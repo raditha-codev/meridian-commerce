@@ -1,0 +1,8 @@
+repos:
+  - repo: local
+    hooks:
+      - id: block-spring-cycle-workarounds
+        name: Block circular-reference and @Lazy workarounds
+        entry: .githooks/pre-commit
+        language: script
+        pass_filenames: false

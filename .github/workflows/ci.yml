@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  policy-checks:
+    name: Policy Checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check for prohibited workarounds and disabled tests
+        run: |
+          set -euo pipefail
+          failed=0
+
+          if grep -rnEi 'allow-circular-references|allowCircularReferences' src/ pom.xml; then
+            echo "ERROR: Prohibited circular-reference workaround found." >&2
+            failed=1
+          fi
+
+          if grep -rnE '@(org\.springframework\.context\.annotation\.)?Lazy\b|setLazyInit\s*\(' src/; then
+            echo "ERROR: Prohibited @Lazy / lazy-init workaround found." >&2
+            failed=1
+          fi
+
+          if grep -rnE '@(org\.junit\.jupiter\.api\.)?Disabled\b|@(org\.junit\.)?Ignore\b' src/test/; then
+            echo "ERROR: Disabled or ignored test annotation found in src/test/." >&2
+            failed=1
+          fi
+
+          if [ "$failed" -ne 0 ]; then
+            exit 1
+          fi
+
+  build-and-test:
+    name: Build and Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Detect Java version from pom.xml
+        id: java-ver
+        run: |
+          ver=$(python3 -c '
+          import xml.etree.ElementTree as ET
+          root = ET.parse("pom.xml").getroot()
+          ns = root.tag.split("}")[0] + "}" if root.tag.startswith("{") else ""
+          el = root.find(f"{ns}properties/{ns}java.version")
+          print(el.text.strip() if el is not None and el.text and el.text.strip() else "11")
+          ')
+          echo "version=${ver}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK ${{ steps.java-ver.outputs.version }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ steps.java-ver.outputs.version }}
+          cache: maven
+
+      - name: Run test suite
+        run: ./mvnw -B clean test

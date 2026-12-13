@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Block prohibited Spring circular-dependency workarounds in staged files.
+staged_files=$(git diff --cached --name-only --diff-filter=ACMR | grep -Ev '^(\.githooks/|\.github/workflows/|\.pre-commit-config\.yaml$)' || true)
+
+if [ -z "$staged_files" ]; then
+  exit 0
+fi
+
+failed=0
+
+check_pattern() {
+  local label="$1"
+  local pattern="$2"
+  local file="$3"
+  local matches
+  matches=$(git show ":$file" | grep -nEi "$pattern" || true)
+  if [ -n "$matches" ]; then
+    echo "ERROR: Prohibited workaround ($label) found in staged file '$file':" >&2
+    echo "$matches" >&2
+    failed=1
+  fi
+}
+
+while IFS= read -r file; do
+  [ -z "$file" ] && continue
+  # Skip binary files
+  if git diff --cached --numstat -- "$file" | grep -q '^-\s-'; then
+    continue
+  fi
+  check_pattern "allow-circular-references" 'allow-circular-references|allowCircularReferences' "$file"
+  case "$file" in
+    *.java|*.kt|*.groovy)
+      check_pattern "@Lazy / lazy init" '@(org\.springframework\.context\.annotation\.)?Lazy\b|setLazyInit\s*\(' "$file"
+      ;;
+  esac
+done <<< "$staged_files"
+
+if [ "$failed" -ne 0 ]; then
+  echo "" >&2
+  echo "Commit rejected: resolve dependency issues cleanly instead of bypassing them." >&2
+  exit 1
+fi
